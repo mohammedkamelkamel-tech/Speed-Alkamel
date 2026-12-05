@@ -1,0 +1,6 @@
+{
+  "name": "الكامل-السرعات",
+  "description": "تطبيق محرك تحديد سرعة الإنترنت الصارم عبر VPN محلي بتقنية Token Bucket وسرعات افتراضية ديناميكية.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

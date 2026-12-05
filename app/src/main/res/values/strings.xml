@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">الكامل-السرعات</string>
-    <string name="status_active">محرك التحديد نشط</string>
+    <string name="status_active">نشط / يعمل</string>
     <string name="status_inactive">متوقف حالياً</string>
     <string name="status_connecting">جارٍ تشغيل المحرك…</string>
     <string name="btn_start_limiter">تشغيل التحديد</string>
@@ -51,4 +51,10 @@
     <string name="cd_delete_preset">حذف السرعة</string>
     <string name="cd_reset_session">تصفير إحصائيات الجلسة</string>
     <string name="engine_strict_badge">Token Bucket صارم • IPv4 TCP/UDP</string>
+    <string name="always_on_title">حماية الاستمرارية 24 ساعة (Always-on VPN)</string>
+    <string name="always_on_subtitle">لضمان عدم مرور أي بيانات خارج السرعة المحددة حتى عند إعادة التشغيل أو تقييد الخلفية</string>
+    <string name="always_on_step_1">افتح إعدادات VPN واضغط على أيقونة الترس بجوار «الكامل-السرعات».</string>
+    <string name="always_on_step_2">فعّل خيار «VPN يعمل دائماً» (Always-on VPN).</string>
+    <string name="always_on_step_3">فعّل خيار «حظر الاتصالات بدون VPN» (Block connections without VPN).</string>
+    <string name="btn_open_vpn_settings">فتح إعدادات VPN في النظام</string>
 </resources>

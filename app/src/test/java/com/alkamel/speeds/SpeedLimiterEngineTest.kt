@@ -90,6 +90,17 @@ class SpeedLimiterEngineTest {
         assertEquals(srcIp, ip.sourceIp)
         assertEquals(dstIp, ip.destinationIp)
         assertEquals(0, Ipv4PacketCodec.computeChecksum(raw, 0, ip.headerLength))
+        assertEquals(
+            0,
+            Ipv4PacketCodec.computeTransportChecksum(
+                sourceIp = srcIp,
+                destinationIp = dstIp,
+                protocol = IpProtocols.TCP,
+                packet = raw,
+                transportOffset = ip.headerLength,
+                transportLength = raw.size - ip.headerLength
+            )
+        )
 
         val tcp = Ipv4PacketCodec.parseTcp(raw, ip)
         assertNotNull(tcp)

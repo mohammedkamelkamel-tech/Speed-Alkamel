@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -20,10 +21,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.alkamel.speeds.ui.AlkamelSpeedsScreen
 import com.alkamel.speeds.ui.SpeedLimiterViewModel
+import com.alkamel.speeds.vpn.SpeedLimiterVpnService
 import com.example.ui.theme.AlkamelSpeedsTheme
 import kotlinx.coroutines.launch
 
@@ -35,8 +40,21 @@ class MainActivity : ComponentActivity() {
             val viewModel: SpeedLimiterViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val context = LocalContext.current
+            val lifecycleOwner = LocalLifecycleOwner.current
             val snackbarHostState = remember { SnackbarHostState() }
             val coroutineScope = rememberCoroutineScope()
+
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        SpeedLimiterVpnService.syncState(context)
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(observer)
+                }
+            }
 
             val vpnDeniedMessage = context.getString(R.string.msg_vpn_permission_denied)
 
@@ -64,7 +82,6 @@ class MainActivity : ComponentActivity() {
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
             ) {
-                // Proceed to VPN consent regardless of notification grant; FGS runs cleanly
                 requestVpnAndStart()
             }
 

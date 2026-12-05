@@ -6,16 +6,15 @@ import kotlin.math.ceil
 import kotlin.math.max
 
 /**
- * Strict, zero-overshoot Token Bucket / GCRA rate limiter.
+ * Strict, non-dropping Token Bucket / GCRA rate limiter.
  *
- * Key guarantees:
- * 1. Cold-start zero burst: starts with 0 pre-filled tokens so initial TCP/UDP bursts
- *    on page loads or download starts never exceed the configured cap.
- * 2. Strict reservation pacing: concurrent flows reserve sequential time slots at the exact
- *    byte rate without holding the lock during sleep, ensuring total aggregate throughput
- *    never exceeds [limitBytesPerSec].
- * 3. Instant dynamic reconfiguration: calling [updateLimitBytesPerSec] immediately wakes
- *    all waiting threads so preset/slider changes take effect with zero reconnect.
+ * Guarantees:
+ * - Never drops TCP/UDP packets: instead delays transmission smoothly in short millisecond
+ *   slices so connections remain stable without ERR_CONNECTION_ABORTED.
+ * - Zero initial burst (cold start = 0 pre-filled tokens), preventing speed spikes on page load
+ *   or download start.
+ * - Instant dynamic limit updates: calling [updateLimitBytesPerSec] wakes waiting I/O threads
+ *   immediately without tearing down connections or dropping bytes.
  */
 class StrictTokenBucket(
     initialLimitBytesPerSec: Long = 0L,
@@ -40,8 +39,6 @@ class StrictTokenBucket(
         lock.withLock {
             if (limitBytesPerSec == safe) return
             limitBytesPerSec = safe
-            // Reset pacing cursor to now with ZERO burst credit so lowering speed takes effect immediately
-            // and raising speed releases any waiting transfers right away.
             nextAvailableNanos = nanoTimeProvider()
             generation++
             condition.signalAll()
@@ -66,13 +63,13 @@ class StrictTokenBucket(
     }
 
     /**
-     * Blocks the calling I/O thread strictly until [bytes] are permitted to be transmitted
-     * under the current rate ceiling. Returns false if the bucket was stopped or interrupted.
+     * Paces transmission of [bytes] strictly under [limitBytesPerSec] using millisecond-granular
+     * waiting. Never drops packets; only returns false when [stop] is invoked or the thread
+     * is interrupted during service shutdown.
      */
     fun acquire(bytes: Int): Boolean {
         if (bytes <= 0) return !stopped
-        val currentLimit = limitBytesPerSec
-        if (currentLimit <= 0L) return !stopped // Unlimited mode
+        if (limitBytesPerSec <= 0L) return !stopped
 
         var targetReleaseNanos: Long
         var reservedGeneration: Long
@@ -87,20 +84,21 @@ class StrictTokenBucket(
                 .toLong()
                 .coerceAtLeast(1L)
 
-            // Strict zero-burst baseline: never pull tokens from the past (no idle burst hoarding).
+            // Zero-burst baseline: never carry over idle tokens from the past
             val startNanos = max(now, nextAvailableNanos)
             targetReleaseNanos = startNanos + durationNanos
             nextAvailableNanos = targetReleaseNanos
             reservedGeneration = generation
         }
 
-        // Wait until targetReleaseNanos (strictly BEFORE emitting the bytes so even t=0 has 0 overshoot).
         lock.withLock {
             while (!stopped && generation == reservedGeneration) {
                 val remaining = targetReleaseNanos - nanoTimeProvider()
                 if (remaining <= 0L) break
+                // Sleep in bounded slices (max 50ms) to remain responsive without busy-waiting
+                val waitSlice = remaining.coerceAtMost(MAX_WAIT_SLICE_NANOS)
                 try {
-                    condition.awaitNanos(remaining)
+                    condition.awaitNanos(waitSlice)
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     return false
@@ -111,37 +109,36 @@ class StrictTokenBucket(
     }
 
     /**
-     * Returns an optimal TCP payload read chunk size tailored to the current speed limit.
-     * Smaller chunks at low speeds (e.g. 128 Kbps) prevent chunky stalls and keep the
-     * rolling throughput flat and strictly under the cap.
+     * Returns an optimal TCP payload read chunk size tailored to the current speed cap.
+     * Small chunks at low speeds ensure smooth, steady streaming without burst spikes.
      */
     fun recommendedChunkSize(): Int {
         val rate = limitBytesPerSec
         if (rate <= 0L) return MAX_TCP_PAYLOAD
-        // Target ~35ms worth of data per chunk, clamped between 400 and 1360 bytes.
         val thirtyFiveMsBytes = (rate * 35L / 1000L).toInt()
         return thirtyFiveMsBytes.coerceIn(MIN_TCP_CHUNK, MAX_TCP_PAYLOAD)
     }
 
     /**
-     * Returns a TCP Receive Window (rwnd) size proportional to the speed cap so remote servers
-     * naturally throttle congestion window growth instead of flooding local socket buffers.
+     * Returns a TCP Receive Window (rwnd) size proportional to the speed cap so remote
+     * servers pace smoothly without overflowing local buffers.
      */
     fun recommendedTcpWindowSize(): Int {
         val rate = limitBytesPerSec
         if (rate <= 0L) return 65_535
         return when {
             rate <= 20_000L -> 4_096      // <= ~160 Kbps
-            rate <= 40_000L -> 6_144      // <= ~320 Kbps
-            rate <= 80_000L -> 8_192      // <= ~640 Kbps
-            rate <= 200_000L -> 16_384    // <= ~1.6 Mbps
-            rate <= 500_000L -> 32_768    // <= ~4 Mbps
+            rate <= 40_000L -> 8_192      // <= ~320 Kbps
+            rate <= 80_000L -> 12_288     // <= ~640 Kbps
+            rate <= 200_000L -> 24_576    // <= ~1.6 Mbps
+            rate <= 500_000L -> 40_960    // <= ~4 Mbps
             else -> 65_535
         }
     }
 
     companion object {
-        const val MIN_TCP_CHUNK = 400
+        const val MIN_TCP_CHUNK = 512
         const val MAX_TCP_PAYLOAD = 1360
+        private const val MAX_WAIT_SLICE_NANOS = 50_000_000L // 50ms
     }
 }

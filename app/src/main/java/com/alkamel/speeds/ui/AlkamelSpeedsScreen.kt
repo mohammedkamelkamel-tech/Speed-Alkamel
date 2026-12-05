@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.alkamel.speeds.model.SpeedPreset
 import com.alkamel.speeds.model.ThemeMode
+import com.alkamel.speeds.ui.components.AlwaysOnVpnCard
 import com.alkamel.speeds.ui.components.CustomSpeedCard
 import com.alkamel.speeds.ui.components.HeroGaugeCard
 import com.alkamel.speeds.ui.components.PresetEditorDialog
@@ -197,6 +198,7 @@ fun AlkamelSpeedsScreen(
                             onDownloadSpeedChange = onDownloadSpeedChange,
                             onUploadSpeedChange = onUploadSpeedChange
                         )
+                        AlwaysOnVpnCard()
                         Spacer(modifier = Modifier.height(16.dp))
                     }
                 }
@@ -239,6 +241,9 @@ fun AlkamelSpeedsScreen(
                             onDownloadSpeedChange = onDownloadSpeedChange,
                             onUploadSpeedChange = onUploadSpeedChange
                         )
+                    }
+                    item(key = "always_on_vpn") {
+                        AlwaysOnVpnCard()
                     }
                     item(key = "bottom_spacer") {
                         Spacer(modifier = Modifier.height(12.dp))

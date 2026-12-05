@@ -17,8 +17,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -34,7 +32,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.R
+import com.alkamel.speeds.R
 
 @Composable
 fun AlwaysOnVpnCard(
@@ -64,7 +62,7 @@ fun AlwaysOnVpnCard(
                     modifier = Modifier.size(38.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.VerifiedUser,
+                        imageVector = AlkamelIcons.VerifiedUser,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(8.dp)
@@ -119,7 +117,7 @@ fun AlwaysOnVpnCard(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Icon(
-                    imageVector = Icons.Rounded.OpenInNew,
+                    imageVector = AlkamelIcons.OpenInNew,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp)
                 )

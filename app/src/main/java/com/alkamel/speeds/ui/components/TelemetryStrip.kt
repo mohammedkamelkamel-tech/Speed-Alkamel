@@ -12,11 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -39,7 +35,7 @@ import com.alkamel.speeds.model.TrafficStats
 import com.alkamel.speeds.model.formatDataSize
 import com.alkamel.speeds.model.formatLiveThroughputBps
 import com.alkamel.speeds.model.formatSessionDuration
-import com.example.R
+import com.alkamel.speeds.R
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalAlkamelColors
 
@@ -65,7 +61,7 @@ fun TelemetryStrip(
                 speedText = formatLiveThroughputBps(stats.downloadBytesPerSec),
                 subText = formatDataSize(stats.totalDownloadBytes),
                 accentColor = extendedColors.downloadAccent,
-                icon = Icons.Rounded.ArrowDownward,
+                icon = AlkamelIcons.ArrowDownward,
                 modifier = Modifier
                     .weight(1f)
                     .testTag("download_speed_card")
@@ -75,7 +71,7 @@ fun TelemetryStrip(
                 speedText = formatLiveThroughputBps(stats.uploadBytesPerSec),
                 subText = formatDataSize(stats.totalUploadBytes),
                 accentColor = extendedColors.uploadAccent,
-                icon = Icons.Rounded.ArrowUpward,
+                icon = AlkamelIcons.ArrowUpward,
                 modifier = Modifier
                     .weight(1f)
                     .testTag("upload_speed_card")
@@ -109,7 +105,7 @@ fun TelemetryStrip(
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.DataUsage,
+                            imageVector = AlkamelIcons.DataUsage,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(8.dp)
@@ -136,7 +132,7 @@ fun TelemetryStrip(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Schedule,
+                        imageVector = AlkamelIcons.Schedule,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp)

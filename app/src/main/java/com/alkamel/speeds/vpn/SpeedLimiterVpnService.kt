@@ -29,8 +29,8 @@ import com.alkamel.speeds.model.VpnServiceState
 import com.alkamel.speeds.model.formatLimitKbps
 import com.alkamel.speeds.model.formatLiveThroughputBps
 import com.alkamel.speeds.receiver.ServiceRestartReceiver
+import com.alkamel.speeds.R
 import com.example.MainActivity
-import com.example.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -361,12 +361,12 @@ class SpeedLimiterVpnService : VpnService() {
         }
     }
 
-    private fun writePacketToTun(packet: ByteArray) {
-        if (!isTunnelRunning.get()) return
+    private fun writePacketToTun(packet: ByteArray, length: Int) {
+        if (!isTunnelRunning.get() || length <= 0) return
         synchronized(tunWriteLock) {
             val out = tunOutputStream ?: return
             try {
-                out.write(packet)
+                out.write(packet, 0, length)
             } catch (e: IOException) {
                 if (isTunnelRunning.get()) {
                     Log.w(TAG, "TUN write error: ${e.message}")

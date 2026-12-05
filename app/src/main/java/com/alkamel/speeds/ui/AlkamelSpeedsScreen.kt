@@ -21,9 +21,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.BrightnessAuto
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.alkamel.speeds.model.SpeedPreset
 import com.alkamel.speeds.model.ThemeMode
+import com.alkamel.speeds.ui.components.AlkamelIcons
 import com.alkamel.speeds.ui.components.AlwaysOnVpnCard
 import com.alkamel.speeds.ui.components.CustomSpeedCard
 import com.alkamel.speeds.ui.components.HeroGaugeCard
@@ -56,7 +54,7 @@ import com.alkamel.speeds.ui.components.PresetEditorDialog
 import com.alkamel.speeds.ui.components.PresetsSection
 import com.alkamel.speeds.ui.components.SettingsBottomSheet
 import com.alkamel.speeds.ui.components.TelemetryStrip
-import com.example.R
+import com.alkamel.speeds.R
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,9 +81,9 @@ fun AlkamelSpeedsScreen(
     var editingPreset by remember { mutableStateOf<SpeedPreset?>(null) }
 
     val themeIcon = when (uiState.config.themeMode) {
-        ThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
-        ThemeMode.LIGHT -> Icons.Rounded.LightMode
-        ThemeMode.DARK -> Icons.Rounded.DarkMode
+        ThemeMode.SYSTEM -> AlkamelIcons.BrightnessAuto
+        ThemeMode.LIGHT -> AlkamelIcons.LightMode
+        ThemeMode.DARK -> AlkamelIcons.DarkMode
     }
 
     Scaffold(

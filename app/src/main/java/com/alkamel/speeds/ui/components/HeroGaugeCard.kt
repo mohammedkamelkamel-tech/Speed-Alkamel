@@ -27,9 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -60,7 +57,7 @@ import com.alkamel.speeds.model.TrafficStats
 import com.alkamel.speeds.model.VpnServiceState
 import com.alkamel.speeds.model.formatLimitKbps
 import com.alkamel.speeds.model.kbpsToBytesPerSec
-import com.example.R
+import com.alkamel.speeds.R
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalAlkamelColors
 import kotlin.math.cos
@@ -334,7 +331,7 @@ fun HeroGaugeCard(
                                 )
                             } else {
                                 Icon(
-                                    imageVector = Icons.Rounded.PowerSettingsNew,
+                                    imageVector = AlkamelIcons.PowerSettingsNew,
                                     contentDescription = null,
                                     tint = powerContentColor,
                                     modifier = Modifier.size(40.dp)
@@ -419,7 +416,7 @@ fun HeroGaugeCard(
                     horizontalArrangement = Arrangement.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Shield,
+                        imageVector = AlkamelIcons.Shield,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                         modifier = Modifier.size(14.dp)

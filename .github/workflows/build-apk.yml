@@ -20,34 +20,38 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
-      - name: Ensure debug keystore exists
+      - name: Ensure signing keystore exists
         run: |
-          if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
-            else
-              keytool -genkeypair -v \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Alkamel Speeds,O=Alkamel,C=SA"
-            fi
+          if [ ! -f my-upload-key.jks ]; then
+            keytool -genkeypair -v \
+              -keystore my-upload-key.jks \
+              -storepass "${STORE_PASSWORD:-alkamel2026}" \
+              -alias upload \
+              -keypass "${KEY_PASSWORD:-alkamel2026}" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Alkamel Speeds,O=Alkamel,C=SA"
           fi
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Build Minified & Shrunk Release APK
+        run: ./gradlew assembleRelease --stacktrace
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || 'alkamel2026' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'alkamel2026' }}
 
       - name: Prepare APK artifact
         run: |
           mkdir -p apk-output
-          find app/build/outputs/apk/debug -name "*.apk" -exec cp {} apk-output/Alkamel-Speeds.apk \;
+          find app/build/outputs/apk/release -name "*.apk" -exec cp {} apk-output/Alkamel-Speeds.apk \;
+          ls -lh apk-output/Alkamel-Speeds.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

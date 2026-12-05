@@ -24,14 +24,14 @@ data class FlowKey(
 )
 
 /**
- * Proxies IPv4 UDP & DNS packets through protected [DatagramChannel]s (`vpnService.protect`)
- * with non-dropping Token Bucket rate limiting and lock-free NIO selector registration.
+ * Low-memory, zero-busy-loop IPv4 UDP & DNS forwarder over protected [DatagramChannel]s.
+ * Reuses a fixed 16KB read buffer and fixed 2KB TUN packet buffer across all inbound datagrams.
  */
 class UdpForwarder(
     private val vpnService: VpnService,
     private val downloadBucket: StrictTokenBucket,
     private val uploadBucket: StrictTokenBucket,
-    private val writeToTun: (ByteArray) -> Unit
+    private val writeToTun: (ByteArray, Int) -> Unit
 ) {
     private class UdpSession(
         val key: FlowKey,
@@ -81,13 +81,11 @@ class UdpForwarder(
                 val session = getOrCreateSession(key, ipHeader, isDns) ?: return@execute
                 session.lastActiveMs = System.currentTimeMillis()
 
-                // Pace upload smoothly (DNS queries are tiny ~60B and prioritized so resolution never times out)
                 if (!isDns) {
                     if (!uploadBucket.acquire(totalSize)) return@execute
                 }
 
-                val buffer = ByteBuffer.wrap(payload)
-                session.channel.write(buffer)
+                session.channel.write(ByteBuffer.wrap(payload))
                 SpeedLimiterRuntimeState.recordUpload(totalSize)
             } catch (_: IOException) {
                 closeSession(key)
@@ -124,7 +122,6 @@ class UdpForwarder(
                 return existing
             }
 
-            // Lock-free registration on the selector thread to avoid select()/register() stalls
             pendingRegistrations.offer(session)
             selector?.wakeup()
             session
@@ -135,14 +132,16 @@ class UdpForwarder(
     }
 
     private fun runSelectorLoop() {
-        val readBuffer = ByteBuffer.allocate(UDP_READ_BUFFER_SIZE)
+        // Fixed reusable buffers — zero per-packet heap allocation
+        val readBackingArray = ByteArray(UDP_READ_BUFFER_SIZE)
+        val readBuffer = ByteBuffer.wrap(readBackingArray)
+        val txPacketBuffer = ByteArray(TX_PACKET_BUFFER_SIZE)
         var lastSweepMs = System.currentTimeMillis()
 
         while (running.get()) {
             try {
                 val sel = selector ?: break
 
-                // Register any newly created UDP channels right on the selector thread
                 while (true) {
                     val pending = pendingRegistrations.poll() ?: break
                     if (pending.channel.isOpen && sessions.containsKey(pending.key)) {
@@ -152,7 +151,8 @@ class UdpForwarder(
                     }
                 }
 
-                val readyCount = sel.select(250L)
+                // Kernel epoll wait (0% CPU when idle; wakes immediately on packet or wakeup())
+                val readyCount = sel.select(SELECTOR_TIMEOUT_MS)
 
                 if (readyCount > 0) {
                     val iterator = sel.selectedKeys().iterator()
@@ -171,34 +171,28 @@ class UdpForwarder(
                             -1
                         }
 
-                        if (bytesRead > 0) {
+                        if (bytesRead in 1..MAX_IPV4_UDP_PAYLOAD) {
                             session.lastActiveMs = System.currentTimeMillis()
-                            if (bytesRead > MAX_IPV4_UDP_PAYLOAD) {
-                                // Exceeds TUN MTU 1500 unfragmented payload
-                                continue
-                            }
-                            val payload = ByteArray(bytesRead)
-                            readBuffer.flip()
-                            readBuffer.get(payload)
-
-                            val totalPacketBytes = 28 + bytesRead // IPv4(20) + UDP(8) + payload
+                            val totalPacketBytes = 28 + bytesRead
                             if (!session.isDns) {
                                 if (!downloadBucket.acquire(totalPacketBytes)) {
                                     break
                                 }
                             }
 
-                            val responsePacket = Ipv4PacketCodec.buildUdpPacket(
+                            val packetLen = Ipv4PacketCodec.writeUdpPacketInto(
+                                outBuffer = txPacketBuffer,
                                 sourceIp = session.key.remoteIp,
                                 destinationIp = session.key.clientIp,
                                 sourcePort = session.key.remotePort,
                                 destinationPort = session.key.clientPort,
-                                payload = payload,
+                                payload = readBackingArray,
+                                payloadOffset = 0,
                                 payloadLength = bytesRead,
                                 identification = packetIdGen.getAndIncrement()
                             )
-                            writeToTun(responsePacket)
-                            SpeedLimiterRuntimeState.recordDownload(responsePacket.size)
+                            writeToTun(txPacketBuffer, packetLen)
+                            SpeedLimiterRuntimeState.recordDownload(packetLen)
                         }
                     }
                 }
@@ -251,8 +245,10 @@ class UdpForwarder(
     companion object {
         private const val TAG = "AlkamelUdpForwarder"
         private const val DNS_PORT = 53
-        private const val UDP_READ_BUFFER_SIZE = 4096
+        private const val UDP_READ_BUFFER_SIZE = 16_384
+        private const val TX_PACKET_BUFFER_SIZE = 2_048
         private const val MAX_IPV4_UDP_PAYLOAD = 1472
+        private const val SELECTOR_TIMEOUT_MS = 1_500L
         private const val MAX_UDP_SESSIONS = 256
         private const val SESSION_IDLE_TIMEOUT_MS = 45_000L
         private const val SWEEP_INTERVAL_MS = 15_000L

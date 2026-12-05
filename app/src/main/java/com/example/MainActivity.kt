@@ -26,6 +26,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.alkamel.speeds.R
 import com.alkamel.speeds.ui.AlkamelSpeedsScreen
 import com.alkamel.speeds.ui.SpeedLimiterViewModel
 import com.alkamel.speeds.vpn.SpeedLimiterVpnService

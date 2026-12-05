@@ -20,11 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -57,7 +54,7 @@ import androidx.compose.ui.unit.sp
 import com.alkamel.speeds.model.SpeedConfig
 import com.alkamel.speeds.model.SpeedPreset
 import com.alkamel.speeds.model.SpeedUnit
-import com.example.R
+import com.alkamel.speeds.R
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalAlkamelColors
 import kotlin.math.roundToLong
@@ -207,8 +204,8 @@ fun PresetsSection(
                                     Icon(
                                         imageVector = when {
                                             isSelected -> Icons.Rounded.CheckCircle
-                                            preset.isUnlimited -> Icons.Rounded.AllInclusive
-                                            else -> Icons.Rounded.Speed
+                                            preset.isUnlimited -> AlkamelIcons.AllInclusive
+                                            else -> AlkamelIcons.Speed
                                         },
                                         contentDescription = null,
                                         tint = if (isSelected) {
@@ -264,7 +261,7 @@ fun PresetsSection(
                                                 .testTag("delete_preset_${preset.id}")
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                imageVector = AlkamelIcons.DeleteOutline,
                                                 contentDescription = stringResource(R.string.cd_delete_preset),
                                                 tint = MaterialTheme.colorScheme.error,
                                                 modifier = Modifier.size(18.dp)

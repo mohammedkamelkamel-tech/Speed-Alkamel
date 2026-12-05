@@ -9,11 +9,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BrightnessAuto
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -31,7 +26,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.alkamel.speeds.model.SpeedConfig
 import com.alkamel.speeds.model.ThemeMode
-import com.example.R
+import com.alkamel.speeds.R
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,7 +97,7 @@ fun SettingsBottomSheet(
                     ThemeModeOption(
                         selected = config.themeMode == ThemeMode.SYSTEM,
                         label = stringResource(R.string.theme_system),
-                        icon = Icons.Rounded.BrightnessAuto,
+                        icon = AlkamelIcons.BrightnessAuto,
                         onClick = { onThemeModeChange(ThemeMode.SYSTEM) },
                         modifier = Modifier
                             .weight(1f)
@@ -111,7 +106,7 @@ fun SettingsBottomSheet(
                     ThemeModeOption(
                         selected = config.themeMode == ThemeMode.LIGHT,
                         label = stringResource(R.string.theme_light),
-                        icon = Icons.Rounded.LightMode,
+                        icon = AlkamelIcons.LightMode,
                         onClick = { onThemeModeChange(ThemeMode.LIGHT) },
                         modifier = Modifier
                             .weight(1f)
@@ -120,7 +115,7 @@ fun SettingsBottomSheet(
                     ThemeModeOption(
                         selected = config.themeMode == ThemeMode.DARK,
                         label = stringResource(R.string.theme_dark),
-                        icon = Icons.Rounded.DarkMode,
+                        icon = AlkamelIcons.DarkMode,
                         onClick = { onThemeModeChange(ThemeMode.DARK) },
                         modifier = Modifier
                             .weight(1f)
@@ -142,7 +137,7 @@ fun SettingsBottomSheet(
                     .testTag("restore_presets_button")
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Restore,
+                    imageVector = AlkamelIcons.Restore,
                     contentDescription = null
                 )
                 Spacer(modifier = Modifier.width(8.dp))

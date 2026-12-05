@@ -13,10 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -48,7 +44,7 @@ import androidx.compose.ui.unit.sp
 import com.alkamel.speeds.model.SpeedConfig
 import com.alkamel.speeds.model.SpeedUnit
 import com.alkamel.speeds.model.formatLimitKbps
-import com.example.R
+import com.alkamel.speeds.R
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalAlkamelColors
 import kotlin.math.ln
@@ -87,7 +83,7 @@ fun CustomSpeedCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Tune,
+                    imageVector = AlkamelIcons.Tune,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary
                 )
@@ -130,7 +126,7 @@ fun CustomSpeedCard(
                 },
                 currentKbps = config.downloadLimitKbps,
                 accentColor = extendedColors.downloadAccent,
-                icon = Icons.Rounded.ArrowDownward,
+                icon = AlkamelIcons.ArrowDownward,
                 tagPrefix = "download",
                 onSpeedChanged = { kbps ->
                     if (config.isSplitMode) onDownloadSpeedChange(kbps) else onUnifiedSpeedChange(kbps)
@@ -145,7 +141,7 @@ fun CustomSpeedCard(
                         title = stringResource(R.string.label_upload),
                         currentKbps = config.uploadLimitKbps,
                         accentColor = extendedColors.uploadAccent,
-                        icon = Icons.Rounded.ArrowUpward,
+                        icon = AlkamelIcons.ArrowUpward,
                         tagPrefix = "upload",
                         onSpeedChanged = onUploadSpeedChange
                     )

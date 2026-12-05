@@ -18,22 +18,19 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
 /**
- * Stable, ordered user-space IPv4 TCP proxy over Android [VpnService].
+ * Low-memory, zero-busy-loop, strictly ordered user-space IPv4 TCP proxy over [VpnService].
  *
- * Key stability guarantees (prevents ERR_CONNECTION_ABORTED):
- * 1. Strictly ordered per-session FIFO upload queue so TLS/HTTP segments are NEVER written
- *    out of order to the upstream server.
- * 2. Proper TCP half-close (client FIN flushes queued upload data and shuts down only socket
- *    output while keeping downstream reading alive until server EOF).
- * 3. Non-dropping Token Bucket pacing: upload and download chunks are delayed cleanly in
- *    millisecond slices rather than dropping packets.
- * 4. Every upstream [Socket] is protected via `vpnService.protect(socket)`.
+ * Optimizations:
+ * - Fixed reusable byte buffers (16KB read buffer, 2KB TX packet buffer, 64B control buffer)
+ *   per session eliminate per-packet heap churn and GC pauses.
+ * - Pure blocking I/O (`uploadQueue.take()`, 30s socket read timeout) guarantees near-0% idle CPU.
+ * - Strict FIFO upload queue + proper TCP half-close prevents ERR_CONNECTION_ABORTED.
  */
 class TcpForwarder(
     private val vpnService: VpnService,
     private val downloadBucket: StrictTokenBucket,
     private val uploadBucket: StrictTokenBucket,
-    private val writeToTun: (ByteArray) -> Unit
+    private val writeToTun: (ByteArray, Int) -> Unit
 ) {
     private enum class TcpState {
         CONNECTING,
@@ -56,6 +53,7 @@ class TcpForwarder(
     ) {
         val stateLock = Any()
         val uploadQueue = LinkedBlockingQueue<UploadEvent>(MAX_UPLOAD_QUEUE_ITEMS)
+        val controlPacketBuffer = ByteArray(CONTROL_PACKET_SIZE)
 
         @Volatile
         var state: TcpState = TcpState.CONNECTING
@@ -79,6 +77,7 @@ class TcpForwarder(
     private val sessions = ConcurrentHashMap<FlowKey, TcpSession>()
     private val running = AtomicBoolean(false)
     private val packetIdGen = AtomicInteger(1)
+    private val sharedControlBuffer = ByteArray(CONTROL_PACKET_SIZE)
 
     private val ioPool: ExecutorService = Executors.newCachedThreadPool { r ->
         Thread(r, "AlkamelTcpIo").apply { isDaemon = true }
@@ -94,8 +93,8 @@ class TcpForwarder(
         if (!running.compareAndSet(false, true)) return
         sweeper.scheduleWithFixedDelay(
             { sweepIdleSessions(aggressive = false) },
-            20L,
-            20L,
+            30L,
+            30L,
             TimeUnit.SECONDS
         )
     }
@@ -122,15 +121,17 @@ class TcpForwarder(
 
         val session = sessions[key]
         if (session == null) {
-            // Only reply RST if this is not a trailing FIN/ACK of an already closed connection
             if (tcp.payload.isNotEmpty() || (!tcp.isFin && !tcp.isAck)) {
-                sendTcpControl(
-                    key = key,
-                    seq = tcp.acknowledgementNumber,
-                    ack = (tcp.sequenceNumber + tcp.payload.size.toLong() + if (tcp.isFin) 1L else 0L) and 0xFFFFFFFFL,
-                    flags = TcpFlags.RST or TcpFlags.ACK,
-                    window = 0
-                )
+                synchronized(sharedControlBuffer) {
+                    sendTcpControlInto(
+                        buffer = sharedControlBuffer,
+                        key = key,
+                        seq = tcp.acknowledgementNumber,
+                        ack = (tcp.sequenceNumber + tcp.payload.size.toLong() + if (tcp.isFin) 1L else 0L) and 0xFFFFFFFFL,
+                        flags = TcpFlags.RST or TcpFlags.ACK,
+                        window = 0
+                    )
+                }
             }
             return
         }
@@ -141,13 +142,12 @@ class TcpForwarder(
         }
 
         if (tcp.payload.isNotEmpty()) {
-            enqueueClientPayload(session, ipHeader, tcp)
+            enqueueClientPayload(session, tcp)
         }
 
         if (tcp.isFin) {
             enqueueClientFin(session, tcp)
         } else if (tcp.isAck) {
-            // Check if client is ACKing our SERVER_FIN_SENT after both sides finished
             val shouldCloseNow = synchronized(session.stateLock) {
                 session.serverFinSent && session.clientFinAcked
             }
@@ -159,10 +159,7 @@ class TcpForwarder(
 
     private fun handleSyn(key: FlowKey, ipHeader: Ipv4Header, tcp: TcpSegment) {
         sessions[key]?.let { existing ->
-            if (existing.state == TcpState.CONNECTING) {
-                // Retransmitted SYN while upstream connect is in flight
-                return
-            }
+            if (existing.state == TcpState.CONNECTING) return
             closeSession(key, sendRstToClient = false)
         }
 
@@ -209,19 +206,15 @@ class TcpForwarder(
                     session.state = TcpState.ESTABLISHED
                 }
 
-                // Send SYN-ACK back to TUN
-                sendTcpControl(
-                    key = key,
+                sendSessionControl(
+                    session = session,
                     seq = synAckSeq,
                     ack = synAckAck,
                     flags = TcpFlags.SYN or TcpFlags.ACK,
                     window = uploadBucket.recommendedTcpWindowSize()
                 )
 
-                // Dedicated sequential upload writer preserves exact TCP byte ordering
                 ioPool.execute { runUpstreamWriter(session) }
-
-                // Dedicated paced downstream reader streams server data back to TUN
                 runDownstreamReader(session)
             } catch (_: IOException) {
                 closeSession(key, sendRstToClient = true)
@@ -232,7 +225,7 @@ class TcpForwarder(
         }
     }
 
-    private fun enqueueClientPayload(session: TcpSession, ipHeader: Ipv4Header, tcp: TcpSegment) {
+    private fun enqueueClientPayload(session: TcpSession, tcp: TcpSegment) {
         val rawPayload = tcp.payload
         val payloadToQueue: ByteArray?
         val ackToSend: Long
@@ -246,12 +239,10 @@ class TcpForwarder(
             val seqDiff = signedSeqDiff(tcp.sequenceNumber, session.clientNextSeq)
             when {
                 seqDiff == 0L -> {
-                    // Exact expected in-order segment
                     session.clientNextSeq = (session.clientNextSeq + rawPayload.size.toLong()) and 0xFFFFFFFFL
                     payloadToQueue = rawPayload
                 }
                 seqDiff < 0L -> {
-                    // Retransmitted segment: check if it carries any new bytes beyond clientNextSeq
                     val overlap = (-seqDiff).toInt()
                     if (overlap < rawPayload.size) {
                         val newBytes = rawPayload.copyOfRange(overlap, rawPayload.size)
@@ -262,7 +253,6 @@ class TcpForwarder(
                     }
                 }
                 else -> {
-                    // Future out-of-order segment: re-ACK expected sequence so client retransmits cleanly
                     payloadToQueue = null
                 }
             }
@@ -271,9 +261,8 @@ class TcpForwarder(
         }
 
         if (payloadToQueue == null) {
-            // Re-ACK expected sequence number
-            sendTcpControl(
-                key = session.key,
+            sendSessionControl(
+                session = session,
                 seq = seqToUse,
                 ack = ackToSend,
                 flags = TcpFlags.ACK,
@@ -283,7 +272,6 @@ class TcpForwarder(
         }
 
         val wireBytes = 40 + payloadToQueue.size
-        // Queue in strict FIFO order; if queue is momentarily full, wait briefly rather than dropping
         val event = UploadEvent.Data(payloadToQueue, wireBytes)
         if (!session.uploadQueue.offer(event)) {
             ioPool.execute {
@@ -308,7 +296,6 @@ class TcpForwarder(
                 }
             }
         }
-        // Enqueue ClientFin AFTER all previously queued data packets so nothing is lost
         session.uploadQueue.offer(UploadEvent.ClientFin)
     }
 
@@ -322,11 +309,11 @@ class TcpForwarder(
 
         try {
             while (running.get() && session.state != TcpState.CLOSED) {
-                val event = session.uploadQueue.poll(3_000L, TimeUnit.MILLISECONDS) ?: continue
+                // Pure blocking take() — 0% CPU when idle; wakes immediately on Shutdown or data
+                val event = session.uploadQueue.take()
                 when (event) {
                     is UploadEvent.Shutdown -> break
                     is UploadEvent.Data -> {
-                        // Pace upload strictly WITHOUT dropping packets
                         if (!uploadBucket.acquire(event.wirePacketBytes)) break
 
                         outputStream.write(event.payload)
@@ -343,9 +330,8 @@ class TcpForwarder(
                             ackNum = session.clientNextSeq
                         }
 
-                        // ACK received upload data with current dynamic window
-                        sendTcpControl(
-                            key = session.key,
+                        sendSessionControl(
+                            session = session,
                             seq = ackSeq,
                             ack = ackNum,
                             flags = TcpFlags.ACK,
@@ -353,7 +339,6 @@ class TcpForwarder(
                         )
                     }
                     is UploadEvent.ClientFin -> {
-                        // Half-close upstream output ONLY so server can finish sending its response
                         runCatching { session.socket.shutdownOutput() }
                         val ackSeq: Long
                         val ackNum: Long
@@ -363,8 +348,8 @@ class TcpForwarder(
                             ackNum = session.clientNextSeq
                             bothClosed = session.serverFinSent
                         }
-                        sendTcpControl(
-                            key = session.key,
+                        sendSessionControl(
+                            session = session,
                             seq = ackSeq,
                             ack = ackNum,
                             flags = TcpFlags.ACK,
@@ -385,7 +370,9 @@ class TcpForwarder(
     }
 
     private fun runDownstreamReader(session: TcpSession) {
-        val rawBuffer = ByteArray(StrictTokenBucket.MAX_TCP_PAYLOAD)
+        // Fixed reusable buffers per session — zero allocation per downstream TCP segment
+        val readBuffer = ByteArray(DOWNSTREAM_READ_BUFFER_SIZE)
+        val txPacketBuffer = ByteArray(TX_PACKET_BUFFER_SIZE)
         val inputStream = try {
             session.socket.getInputStream()
         } catch (_: IOException) {
@@ -398,17 +385,15 @@ class TcpForwarder(
                 (session.state == TcpState.ESTABLISHED || session.state == TcpState.CLIENT_FIN_RECEIVED)
             ) {
                 val maxRead = downloadBucket.recommendedChunkSize()
-                    .coerceAtMost(rawBuffer.size)
+                    .coerceAtMost(StrictTokenBucket.MAX_TCP_PAYLOAD)
 
                 val bytesRead = try {
-                    inputStream.read(rawBuffer, 0, maxRead)
+                    inputStream.read(readBuffer, 0, maxRead)
                 } catch (_: SocketTimeoutException) {
-                    // Timeout simply lets us check running/state cleanly without aborting the socket
                     continue
                 }
 
                 if (bytesRead < 0) {
-                    // Remote server finished sending -> send FIN+ACK cleanly
                     val finSeq: Long
                     val finAck: Long
                     val bothDone: Boolean
@@ -421,8 +406,8 @@ class TcpForwarder(
                         bothDone = session.clientFinAcked
                         session.state = TcpState.SERVER_FIN_SENT
                     }
-                    sendTcpControl(
-                        key = session.key,
+                    sendSessionControl(
+                        session = session,
                         seq = finSeq,
                         ack = finAck,
                         flags = TcpFlags.FIN or TcpFlags.ACK,
@@ -436,9 +421,7 @@ class TcpForwarder(
 
                 if (bytesRead == 0) continue
 
-                val totalPacketSize = 40 + bytesRead // IPv4(20) + TCP(20) + payload
-
-                // Strictly pace download BEFORE writing to TUN (delays smoothly, never drops)
+                val totalPacketSize = 40 + bytesRead
                 if (!downloadBucket.acquire(totalPacketSize)) {
                     break
                 }
@@ -452,7 +435,8 @@ class TcpForwarder(
                     session.serverSeq = (session.serverSeq + bytesRead.toLong()) and 0xFFFFFFFFL
                 }
 
-                val responsePacket = Ipv4PacketCodec.buildTcpPacket(
+                val packetLen = Ipv4PacketCodec.writeTcpPacketInto(
+                    outBuffer = txPacketBuffer,
                     sourceIp = session.key.remoteIp,
                     destinationIp = session.key.clientIp,
                     sourcePort = session.key.remotePort,
@@ -461,12 +445,13 @@ class TcpForwarder(
                     acknowledgementNumber = packetAck,
                     flags = TcpFlags.PSH or TcpFlags.ACK,
                     windowSize = uploadBucket.recommendedTcpWindowSize(),
-                    payload = rawBuffer,
+                    payload = readBuffer,
+                    payloadOffset = 0,
                     payloadLength = bytesRead,
                     identification = packetIdGen.getAndIncrement()
                 )
-                writeToTun(responsePacket)
-                SpeedLimiterRuntimeState.recordDownload(responsePacket.size)
+                writeToTun(txPacketBuffer, packetLen)
+                SpeedLimiterRuntimeState.recordDownload(packetLen)
                 session.lastActiveMs = System.currentTimeMillis()
             }
         } catch (_: IOException) {
@@ -479,18 +464,37 @@ class TcpForwarder(
         }
     }
 
-    private fun signedSeqDiff(a: Long, b: Long): Long {
-        return ((a - b).toInt()).toLong()
+    private fun signedSeqDiff(a: Long, b: Long): Long = ((a - b).toInt()).toLong()
+
+    private fun sendSessionControl(
+        session: TcpSession,
+        seq: Long,
+        ack: Long,
+        flags: Int,
+        window: Int
+    ) {
+        synchronized(session.controlPacketBuffer) {
+            sendTcpControlInto(
+                buffer = session.controlPacketBuffer,
+                key = session.key,
+                seq = seq,
+                ack = ack,
+                flags = flags,
+                window = window
+            )
+        }
     }
 
-    private fun sendTcpControl(
+    private fun sendTcpControlInto(
+        buffer: ByteArray,
         key: FlowKey,
         seq: Long,
         ack: Long,
         flags: Int,
         window: Int
     ) {
-        val packet = Ipv4PacketCodec.buildTcpPacket(
+        val len = Ipv4PacketCodec.writeTcpPacketInto(
+            outBuffer = buffer,
             sourceIp = key.remoteIp,
             destinationIp = key.clientIp,
             sourcePort = key.remotePort,
@@ -501,7 +505,7 @@ class TcpForwarder(
             windowSize = window,
             identification = packetIdGen.getAndIncrement()
         )
-        writeToTun(packet)
+        writeToTun(buffer, len)
     }
 
     fun resetAllSessions() {
@@ -529,8 +533,8 @@ class TcpForwarder(
 
         if (shouldSendRst && running.get()) {
             runCatching {
-                sendTcpControl(
-                    key = key,
+                sendSessionControl(
+                    session = session,
                     seq = rstSeq,
                     ack = rstAck,
                     flags = TcpFlags.RST or TcpFlags.ACK,
@@ -562,7 +566,10 @@ class TcpForwarder(
     companion object {
         private const val TAG = "AlkamelTcpForwarder"
         private const val CONNECT_TIMEOUT_MS = 12_000
-        private const val SOCKET_READ_TIMEOUT_MS = 3_000
+        private const val SOCKET_READ_TIMEOUT_MS = 30_000
+        private const val DOWNSTREAM_READ_BUFFER_SIZE = 16_384
+        private const val TX_PACKET_BUFFER_SIZE = 2_048
+        private const val CONTROL_PACKET_SIZE = 64
         private const val MAX_TCP_SESSIONS = 256
         private const val MAX_UPLOAD_QUEUE_ITEMS = 512
         private const val SESSION_IDLE_TIMEOUT_MS = 120_000L

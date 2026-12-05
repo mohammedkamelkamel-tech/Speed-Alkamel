@@ -95,10 +95,9 @@ class StrictTokenBucket(
             while (!stopped && generation == reservedGeneration) {
                 val remaining = targetReleaseNanos - nanoTimeProvider()
                 if (remaining <= 0L) break
-                // Sleep in bounded slices (max 50ms) to remain responsive without busy-waiting
-                val waitSlice = remaining.coerceAtMost(MAX_WAIT_SLICE_NANOS)
                 try {
-                    condition.awaitNanos(waitSlice)
+                    // Single exact park with zero busy-looping; wakes instantaneously via signalAll()
+                    condition.awaitNanos(remaining)
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     return false

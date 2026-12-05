@@ -56,9 +56,10 @@ data class UdpDatagram(
 
 object Ipv4PacketCodec {
 
-    private const val IPV4_MIN_HEADER = 20
-    private const val TCP_MIN_HEADER = 20
-    private const val UDP_HEADER_SIZE = 8
+    const val IPV4_MIN_HEADER = 20
+    const val TCP_MIN_HEADER = 20
+    const val UDP_HEADER_SIZE = 8
+    private val EMPTY_BYTES = ByteArray(0)
 
     fun parseIpv4Header(buffer: ByteArray, length: Int): Ipv4Header? {
         if (length < IPV4_MIN_HEADER) return null
@@ -110,7 +111,7 @@ object Ipv4PacketCodec {
         val payload = if (payloadLen > 0) {
             buffer.copyOfRange(payloadStart, payloadStart + payloadLen)
         } else {
-            ByteArray(0)
+            EMPTY_BYTES
         }
 
         return TcpSegment(
@@ -138,7 +139,7 @@ object Ipv4PacketCodec {
         val payload = if (payloadLen > 0) {
             buffer.copyOfRange(payloadStart, payloadStart + payloadLen)
         } else {
-            ByteArray(0)
+            EMPTY_BYTES
         }
 
         return UdpDatagram(
@@ -147,6 +148,118 @@ object Ipv4PacketCodec {
             length = udpLength,
             payload = payload
         )
+    }
+
+    /**
+     * Zero-allocation IPv4+TCP encoder writing directly into a reusable [outBuffer].
+     * Returns the exact total packet length written into [outBuffer].
+     */
+    fun writeTcpPacketInto(
+        outBuffer: ByteArray,
+        sourceIp: Int,
+        destinationIp: Int,
+        sourcePort: Int,
+        destinationPort: Int,
+        sequenceNumber: Long,
+        acknowledgementNumber: Long,
+        flags: Int,
+        windowSize: Int,
+        payload: ByteArray? = null,
+        payloadOffset: Int = 0,
+        payloadLength: Int = 0,
+        identification: Int = 0
+    ): Int {
+        val tcpLength = TCP_MIN_HEADER + payloadLength
+        val totalLength = IPV4_MIN_HEADER + tcpLength
+
+        writeIpv4Header(
+            packet = outBuffer,
+            totalLength = totalLength,
+            identification = identification,
+            protocol = IpProtocols.TCP,
+            sourceIp = sourceIp,
+            destinationIp = destinationIp
+        )
+
+        val tcpOffset = IPV4_MIN_HEADER
+        writeUInt16(outBuffer, tcpOffset, sourcePort)
+        writeUInt16(outBuffer, tcpOffset + 2, destinationPort)
+        writeUInt32(outBuffer, tcpOffset + 4, sequenceNumber)
+        writeUInt32(outBuffer, tcpOffset + 8, acknowledgementNumber)
+        outBuffer[tcpOffset + 12] = (5 shl 4).toByte()
+        outBuffer[tcpOffset + 13] = (flags and 0xFF).toByte()
+        writeUInt16(outBuffer, tcpOffset + 14, windowSize.coerceIn(0, 65_535))
+        // Zero checksum and urgent pointer fields on reused buffer
+        outBuffer[tcpOffset + 16] = 0
+        outBuffer[tcpOffset + 17] = 0
+        outBuffer[tcpOffset + 18] = 0
+        outBuffer[tcpOffset + 19] = 0
+
+        if (payload != null && payloadLength > 0) {
+            System.arraycopy(payload, payloadOffset, outBuffer, tcpOffset + TCP_MIN_HEADER, payloadLength)
+        }
+
+        val tcpChecksum = computeTransportChecksum(
+            sourceIp = sourceIp,
+            destinationIp = destinationIp,
+            protocol = IpProtocols.TCP,
+            packet = outBuffer,
+            transportOffset = tcpOffset,
+            transportLength = tcpLength
+        )
+        writeUInt16(outBuffer, tcpOffset + 16, tcpChecksum)
+        return totalLength
+    }
+
+    /**
+     * Zero-allocation IPv4+UDP encoder writing directly into a reusable [outBuffer].
+     * Returns the exact total packet length written into [outBuffer].
+     */
+    fun writeUdpPacketInto(
+        outBuffer: ByteArray,
+        sourceIp: Int,
+        destinationIp: Int,
+        sourcePort: Int,
+        destinationPort: Int,
+        payload: ByteArray,
+        payloadOffset: Int = 0,
+        payloadLength: Int = payload.size,
+        identification: Int = 0
+    ): Int {
+        val udpLength = UDP_HEADER_SIZE + payloadLength
+        val totalLength = IPV4_MIN_HEADER + udpLength
+
+        writeIpv4Header(
+            packet = outBuffer,
+            totalLength = totalLength,
+            identification = identification,
+            protocol = IpProtocols.UDP,
+            sourceIp = sourceIp,
+            destinationIp = destinationIp
+        )
+
+        val udpOffset = IPV4_MIN_HEADER
+        writeUInt16(outBuffer, udpOffset, sourcePort)
+        writeUInt16(outBuffer, udpOffset + 2, destinationPort)
+        writeUInt16(outBuffer, udpOffset + 4, udpLength)
+        // Zero checksum field on reused buffer
+        outBuffer[udpOffset + 6] = 0
+        outBuffer[udpOffset + 7] = 0
+
+        if (payloadLength > 0) {
+            System.arraycopy(payload, payloadOffset, outBuffer, udpOffset + UDP_HEADER_SIZE, payloadLength)
+        }
+
+        val udpChecksum = computeTransportChecksum(
+            sourceIp = sourceIp,
+            destinationIp = destinationIp,
+            protocol = IpProtocols.UDP,
+            packet = outBuffer,
+            transportOffset = udpOffset,
+            transportLength = udpLength
+        )
+        writeUInt16(outBuffer, udpOffset + 6, if (udpChecksum == 0) 0xFFFF else udpChecksum)
+        return totalLength
     }
 
     fun buildTcpPacket(
@@ -158,48 +271,26 @@ object Ipv4PacketCodec {
         acknowledgementNumber: Long,
         flags: Int,
         windowSize: Int,
-        payload: ByteArray = ByteArray(0),
+        payload: ByteArray = EMPTY_BYTES,
         payloadLength: Int = payload.size,
         identification: Int = 0
     ): ByteArray {
-        val tcpLength = TCP_MIN_HEADER + payloadLength
-        val totalLength = IPV4_MIN_HEADER + tcpLength
-        val packet = ByteArray(totalLength)
-
-        // IPv4 Header
-        writeIpv4Header(
-            packet = packet,
-            totalLength = totalLength,
-            identification = identification,
-            protocol = IpProtocols.TCP,
-            sourceIp = sourceIp,
-            destinationIp = destinationIp
-        )
-
-        // TCP Header
-        val tcpOffset = IPV4_MIN_HEADER
-        writeUInt16(packet, tcpOffset, sourcePort)
-        writeUInt16(packet, tcpOffset + 2, destinationPort)
-        writeUInt32(packet, tcpOffset + 4, sequenceNumber)
-        writeUInt32(packet, tcpOffset + 8, acknowledgementNumber)
-        packet[tcpOffset + 12] = (5 shl 4).toByte() // 20 bytes header
-        packet[tcpOffset + 13] = (flags and 0xFF).toByte()
-        writeUInt16(packet, tcpOffset + 14, windowSize.coerceIn(0, 65_535))
-        // Checksum (16..17) and urgent pointer (18..19) stay 0 before calculation
-
-        if (payloadLength > 0) {
-            System.arraycopy(payload, 0, packet, tcpOffset + TCP_MIN_HEADER, payloadLength)
-        }
-
-        val tcpChecksum = computeTransportChecksum(
+        val packet = ByteArray(IPV4_MIN_HEADER + TCP_MIN_HEADER + payloadLength)
+        writeTcpPacketInto(
+            outBuffer = packet,
             sourceIp = sourceIp,
             destinationIp = destinationIp,
-            protocol = IpProtocols.TCP,
-            packet = packet,
-            transportOffset = tcpOffset,
-            transportLength = tcpLength
+            sourcePort = sourcePort,
+            destinationPort = destinationPort,
+            sequenceNumber = sequenceNumber,
+            acknowledgementNumber = acknowledgementNumber,
+            flags = flags,
+            windowSize = windowSize,
+            payload = payload,
+            payloadOffset = 0,
+            payloadLength = payloadLength,
+            identification = identification
         )
-        writeUInt16(packet, tcpOffset + 16, tcpChecksum)
         return packet
     }
 
@@ -212,38 +303,18 @@ object Ipv4PacketCodec {
         payloadLength: Int = payload.size,
         identification: Int = 0
     ): ByteArray {
-        val udpLength = UDP_HEADER_SIZE + payloadLength
-        val totalLength = IPV4_MIN_HEADER + udpLength
-        val packet = ByteArray(totalLength)
-
-        writeIpv4Header(
-            packet = packet,
-            totalLength = totalLength,
-            identification = identification,
-            protocol = IpProtocols.UDP,
-            sourceIp = sourceIp,
-            destinationIp = destinationIp
-        )
-
-        val udpOffset = IPV4_MIN_HEADER
-        writeUInt16(packet, udpOffset, sourcePort)
-        writeUInt16(packet, udpOffset + 2, destinationPort)
-        writeUInt16(packet, udpOffset + 4, udpLength)
-
-        if (payloadLength > 0) {
-            System.arraycopy(payload, 0, packet, udpOffset + UDP_HEADER_SIZE, payloadLength)
-        }
-
-        val udpChecksum = computeTransportChecksum(
+        val packet = ByteArray(IPV4_MIN_HEADER + UDP_HEADER_SIZE + payloadLength)
+        writeUdpPacketInto(
+            outBuffer = packet,
             sourceIp = sourceIp,
             destinationIp = destinationIp,
-            protocol = IpProtocols.UDP,
-            packet = packet,
-            transportOffset = udpOffset,
-            transportLength = udpLength
+            sourcePort = sourcePort,
+            destinationPort = destinationPort,
+            payload = payload,
+            payloadOffset = 0,
+            payloadLength = payloadLength,
+            identification = identification
         )
-        // RFC 768: If computed UDP checksum is 0, transmit as 0xFFFF
-        writeUInt16(packet, udpOffset + 6, if (udpChecksum == 0) 0xFFFF else udpChecksum)
         return packet
     }
 
@@ -255,15 +326,17 @@ object Ipv4PacketCodec {
         sourceIp: Int,
         destinationIp: Int
     ) {
-        packet[0] = 0x45.toByte() // Version 4, IHL 5 (20 bytes)
+        packet[0] = 0x45.toByte()
         packet[1] = 0x00.toByte()
         writeUInt16(packet, 2, totalLength)
         writeUInt16(packet, 4, identification and 0xFFFF)
-        packet[6] = 0x40.toByte() // Don't Fragment flag
+        packet[6] = 0x40.toByte() // Don't Fragment
         packet[7] = 0x00.toByte()
         packet[8] = 64.toByte() // TTL
         packet[9] = protocol.toByte()
-        // Checksum bytes 10..11 zeroed before calculation
+        // Zero checksum field on reused buffer before computing
+        packet[10] = 0
+        packet[11] = 0
         writeInt32(packet, 12, sourceIp)
         writeInt32(packet, 16, destinationIp)
 
@@ -298,7 +371,6 @@ object Ipv4PacketCodec {
         transportLength: Int
     ): Int {
         var sum = 0L
-        // IPv4 pseudo-header
         sum += (sourceIp ushr 16) and 0xFFFF
         sum += sourceIp and 0xFFFF
         sum += (destinationIp ushr 16) and 0xFFFF
@@ -306,7 +378,6 @@ object Ipv4PacketCodec {
         sum += protocol and 0xFF
         sum += transportLength and 0xFFFF
 
-        // Transport header + payload
         var i = transportOffset
         val end = transportOffset + transportLength
         while (i + 1 < end) {
